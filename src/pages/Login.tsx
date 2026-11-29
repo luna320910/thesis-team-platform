@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useApp } from '../store/AppContext'
 import Logo from '../components/Logo'
 import type { Role } from '../types'
-import { isValidName, isValidPhone, isValidPassword, isValidEmail } from '../utils/auth'
+import { isValidName, isValidPassword, isValidEmail } from '../utils/auth'
 
 interface FieldErrors {
   name?: string
@@ -11,33 +11,27 @@ interface FieldErrors {
   password?: string
   confirm?: string
   email?: string
-  code?: string
   resetId?: string
 }
 
 type Mode = 'login' | 'register' | 'forgot'
 
 export default function Login() {
-  const { login, loginWithEmailOtp, verifyEmailOtp, register, sendRegisterEmailCode, requestPasswordReset, accountExists } = useApp()
+  const { login, register, requestPasswordReset, accountExists } = useApp()
   const navigate = useNavigate()
 
   const [mode, setMode] = useState<Mode>('login')
-  const [loginTab, setLoginTab] = useState<'password' | 'otp'>('password')
 
   const [account, setAccount] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
-  const [code, setCode] = useState('')
   const [role, setRole] = useState<Role>('member')
   const [errors, setErrors] = useState<FieldErrors>({})
   const [serverError, setServerError] = useState('')
   const [serverMsg, setServerMsg] = useState('')
   const [loading, setLoading] = useState(false)
-
-  const [otpSent, setOtpSent] = useState(false)
-  const [regCodeSent, setRegCodeSent] = useState(false)
 
   function switchMode(m: Mode) {
     setMode(m)
@@ -45,8 +39,6 @@ export default function Login() {
     setServerError('')
     setServerMsg('')
     setConfirm('')
-    setOtpSent(false)
-    setRegCodeSent(false)
   }
 
   function validateField(field: keyof FieldErrors, value: string): string | undefined {
@@ -56,12 +48,8 @@ export default function Login() {
       return undefined
     }
     if (field === 'account') {
-      if (!value.trim()) return '请输入手机号'
-      if (mode === 'login') {
-        if (!accountExists(value) && !isValidPhone(value)) return '请输入正确的11位手机号'
-      } else {
-        if (!isValidPhone(value)) return '请输入正确的11位手机号'
-      }
+      if (!value.trim()) return '请输入邮箱'
+      if (!isValidEmail(value)) return '请输入正确的邮箱格式'
       return undefined
     }
     if (field === 'password') {
@@ -79,13 +67,8 @@ export default function Login() {
       if (!isValidEmail(value)) return '请输入正确的邮箱格式'
       return undefined
     }
-    if (field === 'code') {
-      if (!value.trim()) return '请输入验证码'
-      if (!/^\d{6}$/.test(value.trim())) return '验证码为6位数字'
-      return undefined
-    }
     if (field === 'resetId') {
-      if (!value.trim()) return '请输入注册手机号或邮箱'
+      if (!value.trim()) return '请输入注册邮箱'
       return undefined
     }
     return undefined
@@ -97,7 +80,6 @@ export default function Login() {
     else if (field === 'password') setPassword(value)
     else if (field === 'confirm') setConfirm(value)
     else if (field === 'email') setEmail(value)
-    else if (field === 'code') setCode(value)
     const err = validateField(field, value)
     setErrors((prev) => ({ ...prev, [field]: err }))
     if (field === 'password' && confirm) {
@@ -105,12 +87,12 @@ export default function Login() {
     }
   }
 
-  async function handlePasswordLogin() {
+  async function handleLogin() {
     setServerError('')
     setServerMsg('')
     const newErrors: FieldErrors = {}
-    if (!account.trim()) newErrors.account = '请输入手机号'
-    else if (!accountExists(account) && !isValidPhone(account)) newErrors.account = '请输入正确的11位手机号'
+    if (!account.trim()) newErrors.account = '请输入邮箱'
+    else if (!accountExists(account) && !isValidEmail(account)) newErrors.account = '请输入正确的邮箱格式'
     if (!password) newErrors.password = '请输入密码'
     setErrors(newErrors)
     if (Object.keys(newErrors).length > 0) return
@@ -128,92 +110,24 @@ export default function Login() {
     }
   }
 
-  async function handleSendOtp() {
-    setServerError('')
-    setServerMsg('')
-    if (!email.trim() || !isValidEmail(email)) {
-      setErrors((prev) => ({ ...prev, email: '请输入正确的邮箱格式' }))
-      return
-    }
-    setLoading(true)
-    try {
-      const r = await loginWithEmailOtp(email.trim())
-      if (!r.ok) {
-        setServerError(r.msg || '发送失败')
-        return
-      }
-      setOtpSent(true)
-      setServerMsg(r.msg || '验证码已发送')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  async function handleOtpVerify() {
-    setServerError('')
-    setServerMsg('')
-    if (!email.trim()) {
-      setErrors((prev) => ({ ...prev, email: '请输入邮箱' }))
-      return
-    }
-    if (!/^\d{6}$/.test(code.trim())) {
-      setErrors((prev) => ({ ...prev, code: '请输入6位数字验证码' }))
-      return
-    }
-    setLoading(true)
-    try {
-      const r = await verifyEmailOtp(email.trim(), code.trim())
-      if (!r.ok) {
-        setServerError(r.msg || '验证失败')
-        return
-      }
-      navigate(r.role === 'teacher' ? '/mentor' : '/member', { replace: true })
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  async function handleSendRegCode() {
-    setServerError('')
-    setServerMsg('')
-    if (!email.trim() || !isValidEmail(email)) {
-      setErrors((prev) => ({ ...prev, email: '请输入正确的邮箱格式' }))
-      return
-    }
-    setLoading(true)
-    try {
-      const r = await sendRegisterEmailCode(email.trim())
-      if (!r.ok) {
-        setServerError(r.msg || '发送失败')
-        return
-      }
-      setRegCodeSent(true)
-      setServerMsg(r.msg || '验证码已发送')
-    } finally {
-      setLoading(false)
-    }
-  }
-
   async function handleRegister() {
     setServerError('')
     setServerMsg('')
     const newErrors: FieldErrors = {}
     if (!name.trim()) newErrors.name = '请填写真实姓名'
     else if (!isValidName(name)) newErrors.name = '姓名需为2-20个中文或英文字符，不含空格和特殊符号'
-    if (!account.trim()) newErrors.account = '请输入手机号'
-    else if (!isValidPhone(account)) newErrors.account = '请输入正确的11位手机号'
+    if (!account.trim()) newErrors.account = '请输入邮箱'
+    else if (!isValidEmail(account)) newErrors.account = '请输入正确的邮箱格式'
     if (!password) newErrors.password = '请输入密码'
     else if (!isValidPassword(password)) newErrors.password = '密码需6-20位，且同时包含字母和数字'
     if (!confirm) newErrors.confirm = '请再次输入密码'
     else if (confirm !== password) newErrors.confirm = '两次密码不一致'
-    if (!email.trim()) newErrors.email = '请填写邮箱'
-    else if (!isValidEmail(email)) newErrors.email = '请输入正确的邮箱格式'
     setErrors(newErrors)
     if (Object.keys(newErrors).length > 0) return
 
     setLoading(true)
     try {
-      const r = await register(name.trim(), account.trim(), password, role, email.trim())
+      const r = await register(name.trim(), account.trim(), password, role, account.trim())
       if (!r.ok) {
         setServerError(r.msg || '注册失败')
         return
@@ -232,7 +146,11 @@ export default function Login() {
     setServerError('')
     setServerMsg('')
     if (!account.trim()) {
-      setErrors((prev) => ({ ...prev, resetId: '请输入注册手机号或邮箱' }))
+      setErrors((prev) => ({ ...prev, resetId: '请输入注册邮箱' }))
+      return
+    }
+    if (!isValidEmail(account)) {
+      setErrors((prev) => ({ ...prev, resetId: '请输入正确的邮箱格式' }))
       return
     }
     setLoading(true)
@@ -281,98 +199,42 @@ export default function Login() {
           </div>
 
           {mode === 'login' && (
-            <>
-              <div className="flex gap-2 mb-4">
-                {([['password', '手机号密码'], ['otp', '邮箱验证码']] as const).map(([k, label]) => (
-                  <button
-                    key={k}
-                    onClick={() => { setLoginTab(k); setServerError(''); setServerMsg('') }}
-                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
-                      loginTab === k ? 'bg-brand/10 text-brand' : 'text-sub hover:text-ink'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm text-ink mb-1.5">
+                  邮箱<span className="ml-1 text-xs text-sub">登录账号</span>
+                </label>
+                <input
+                  className={inputErrCls(!!errors.account)}
+                  value={account}
+                  onChange={(e) => handleFieldChange('account', e.target.value)}
+                  placeholder="请输入邮箱"
+                  type="email"
+                  autoComplete="email"
+                />
+                {errors.account && <p className="text-xs text-warn mt-1">{errors.account}</p>}
               </div>
-
-              {loginTab === 'password' ? (
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-sm text-ink mb-1.5">
-                      账号<span className="ml-1 text-xs text-sub">11位手机号</span>
-                    </label>
-                    <input
-                      className={inputErrCls(!!errors.account)}
-                      value={account}
-                      onChange={(e) => handleFieldChange('account', e.target.value)}
-                      placeholder="手机号（登录账号）"
-                      inputMode="numeric"
-                      maxLength={11}
-                    />
-                    {errors.account && <p className="text-xs text-warn mt-1">{errors.account}</p>}
-                  </div>
-                  <div>
-                    <label className="block text-sm text-ink mb-1.5">密码</label>
-                    <input
-                      className={inputErrCls(!!errors.password)}
-                      type="password"
-                      value={password}
-                      onChange={(e) => handleFieldChange('password', e.target.value)}
-                      placeholder="请输入密码"
-                    />
-                    {errors.password && <p className="text-xs text-warn mt-1">{errors.password}</p>}
-                  </div>
-                  <div className="flex justify-end">
-                    <button type="button" className="text-xs text-brand hover:underline" onClick={() => switchMode('forgot')}>
-                      忘记密码？
-                    </button>
-                  </div>
-                  <button className="btn-primary w-full py-2.5" onClick={handlePasswordLogin} disabled={loading}>
-                    {loading ? '登录中…' : '登录'}
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-sm text-ink mb-1.5">
-                      邮箱<span className="ml-1 text-xs text-sub">用于接收验证码</span>
-                    </label>
-                    <input
-                      className={inputErrCls(!!errors.email)}
-                      value={email}
-                      onChange={(e) => handleFieldChange('email', e.target.value)}
-                      placeholder="请输入邮箱"
-                      type="email"
-                    />
-                    {errors.email && <p className="text-xs text-warn mt-1">{errors.email}</p>}
-                  </div>
-                  {otpSent && (
-                    <div>
-                      <label className="block text-sm text-ink mb-1.5">验证码</label>
-                      <input
-                        className={inputErrCls(!!errors.code)}
-                        value={code}
-                        onChange={(e) => handleFieldChange('code', e.target.value)}
-                        placeholder="6位数字验证码"
-                        inputMode="numeric"
-                        maxLength={6}
-                      />
-                      {errors.code && <p className="text-xs text-warn mt-1">{errors.code}</p>}
-                    </div>
-                  )}
-                  {!otpSent ? (
-                    <button className="btn-primary w-full py-2.5" onClick={handleSendOtp} disabled={loading}>
-                      {loading ? '发送中…' : '发送验证码'}
-                    </button>
-                  ) : (
-                    <button className="btn-primary w-full py-2.5" onClick={handleOtpVerify} disabled={loading}>
-                      {loading ? '验证中…' : '验证并登录'}
-                    </button>
-                  )}
-                </div>
-              )}
-            </>
+              <div>
+                <label className="block text-sm text-ink mb-1.5">密码</label>
+                <input
+                  className={inputErrCls(!!errors.password)}
+                  type="password"
+                  value={password}
+                  onChange={(e) => handleFieldChange('password', e.target.value)}
+                  placeholder="请输入密码"
+                  autoComplete="current-password"
+                />
+                {errors.password && <p className="text-xs text-warn mt-1">{errors.password}</p>}
+              </div>
+              <div className="flex justify-end">
+                <button type="button" className="text-xs text-brand hover:underline" onClick={() => switchMode('forgot')}>
+                  忘记密码？
+                </button>
+              </div>
+              <button className="btn-primary w-full py-2.5" onClick={handleLogin} disabled={loading}>
+                {loading ? '登录中…' : '登录'}
+              </button>
+            </div>
           )}
 
           {mode === 'register' && (
@@ -391,15 +253,15 @@ export default function Login() {
               </div>
               <div>
                 <label className="block text-sm text-ink mb-1.5">
-                  手机号<span className="ml-1 text-xs text-sub">11位，作为登录账号</span>
+                  邮箱<span className="ml-1 text-xs text-sub">作为登录账号，注册后需验证</span>
                 </label>
                 <input
                   className={inputErrCls(!!errors.account)}
                   value={account}
                   onChange={(e) => handleFieldChange('account', e.target.value)}
-                  placeholder="11位手机号"
-                  inputMode="numeric"
-                  maxLength={11}
+                  placeholder="请输入邮箱"
+                  type="email"
+                  autoComplete="email"
                 />
                 {errors.account && <p className="text-xs text-warn mt-1">{errors.account}</p>}
               </div>
@@ -411,6 +273,7 @@ export default function Login() {
                   value={password}
                   onChange={(e) => handleFieldChange('password', e.target.value)}
                   placeholder="6-20位，需含字母和数字"
+                  autoComplete="new-password"
                 />
                 {errors.password && <p className="text-xs text-warn mt-1">{errors.password}</p>}
               </div>
@@ -422,31 +285,9 @@ export default function Login() {
                   value={confirm}
                   onChange={(e) => handleFieldChange('confirm', e.target.value)}
                   placeholder="再次输入密码"
+                  autoComplete="new-password"
                 />
                 {errors.confirm && <p className="text-xs text-warn mt-1">{errors.confirm}</p>}
-              </div>
-              <div>
-                <label className="block text-sm text-ink mb-1.5">
-                  邮箱<span className="ml-1 text-xs text-sub">用于找回密码，注册后需验证</span>
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    className={inputErrCls(!!errors.email)}
-                    value={email}
-                    onChange={(e) => handleFieldChange('email', e.target.value)}
-                    placeholder="请输入邮箱"
-                    type="email"
-                  />
-                  <button
-                    type="button"
-                    className="btn-ghost whitespace-nowrap text-sm"
-                    onClick={handleSendRegCode}
-                    disabled={loading}
-                  >
-                    {regCodeSent ? '已发送' : '发验证码'}
-                  </button>
-                </div>
-                {errors.email && <p className="text-xs text-warn mt-1">{errors.email}</p>}
               </div>
               <div>
                 <label className="block text-sm text-ink mb-1.5">身份</label>
@@ -477,14 +318,15 @@ export default function Login() {
 
           {mode === 'forgot' && (
             <div className="space-y-4">
-              <p className="text-sm text-sub">输入注册时填写的手机号或邮箱，我们将发送重置邮件</p>
+              <p className="text-sm text-sub">输入注册时填写的邮箱，我们将发送重置邮件</p>
               <div>
-                <label className="block text-sm text-ink mb-1.5">手机号或邮箱</label>
+                <label className="block text-sm text-ink mb-1.5">邮箱</label>
                 <input
                   className={inputErrCls(!!errors.resetId)}
                   value={account}
                   onChange={(e) => { setAccount(e.target.value); setErrors((prev) => ({ ...prev, resetId: undefined })) }}
-                  placeholder="手机号 / 邮箱"
+                  placeholder="注册邮箱"
+                  type="email"
                 />
                 {errors.resetId && <p className="text-xs text-warn mt-1">{errors.resetId}</p>}
               </div>
@@ -507,7 +349,7 @@ export default function Login() {
             <p>学生：<span className="text-brand font-mono">member01</span> / 123456</p>
             <p>老师：<span className="text-brand font-mono">12345678912</span> / 123456（高老师）</p>
           </div>
-          <p className="mt-2 text-[11px]">配置 Supabase 后切换为真实邮箱验证码注册/登录、密码找回。</p>
+          <p className="mt-2 text-[11px]">云端模式下使用邮箱 + 密码注册/登录，支持密码找回。</p>
         </div>
 
         <p className="mt-5 text-center text-xs text-sub leading-relaxed px-2">

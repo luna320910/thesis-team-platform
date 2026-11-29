@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useEffect, ReactNode } from 'react
 import type { Session, User, Member, AssessmentState, MemberReport, Team, Role } from '../types'
 import { db } from './db'
 import { MOCK_MEMBERS, TEAM_ID } from '../data/mock'
-import { hashPassword, isValidAccount, isValidPassword, isValidName } from '../utils/auth'
+import { hashPassword, isValidPassword, isValidName, isValidEmail } from '../utils/auth'
 import { generateTeamCode, normalizeJoinCode } from '../utils/teamCode'
 import { parseMemberExcel, toMemberReport, toMemberProfile } from '../utils/excelImport'
 import { supabase, isSupabaseConfigured, REDIRECT_URL } from '../lib/supabase'
@@ -256,9 +256,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return { ok: true, role: builtinAcc.role }
     }
 
-    // 云端模式：手机号映射为 Auth 邮箱做密码登录
+    // 云端模式：邮箱直接做密码登录
     if (supabase && isSupabaseConfigured) {
-      const email = phoneToAuthEmail(username)
+      const email = username
       const { error } = await supabase.auth.signInWithPassword({ email, password })
       if (error) return { ok: false, msg: authErrorMsg(error.message) }
       return await finalizeAuthSession()
@@ -314,17 +314,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const username = account.trim()
     if (!name.trim()) return { ok: false, msg: '请输入姓名' }
     if (!isValidName(name)) return { ok: false, msg: '姓名需为2-20个中文或英文字符' }
-    if (!isValidAccount(username)) return { ok: false, msg: '请输入正确的11位手机号' }
     if (!isValidPassword(password)) return { ok: false, msg: '密码需6-20位，且同时包含字母和数字' }
-    if (!email.trim()) return { ok: false, msg: '请填写邮箱用于验证' }
 
     if (supabase && isSupabaseConfigured) {
-      const authEmail = phoneToAuthEmail(username)
+      // 云端模式：邮箱即登录账号，直接作为 Auth 邮箱注册
+      const authEmail = username
+      if (!isValidEmail(authEmail)) return { ok: false, msg: '请输入正确的邮箱格式' }
       const { data, error } = await supabase.auth.signUp({
         email: authEmail,
         password,
         options: {
-          data: { name: name.trim(), role, phone: username, real_email: email.trim() },
+          data: { name: name.trim(), role },
         },
       })
       if (error) return { ok: false, msg: authErrorMsg(error.message) }
@@ -333,8 +333,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!uid) return { ok: false, msg: '注册失败，请重试' }
 
       try {
-        await repo.createUser({ id: uid, phone: username, name: name.trim(), role, joined: false })
-        await repo.upsertProfile(uid, { real_name: name.trim(), phone: username, email: email.trim() })
+        await repo.createUser({ id: uid, phone: null, name: name.trim(), role, joined: false })
+        await repo.upsertProfile(uid, { real_name: name.trim(), email: authEmail })
       } catch {
         return { ok: false, msg: '账号创建失败，请稍后重试' }
       }
@@ -348,6 +348,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     // 本地演示模式
     if (accounts.some((a) => a.username === username)) return { ok: false, msg: '该账号已注册' }
+    if (!isValidEmail(username)) return { ok: false, msg: '请输入正确的邮箱格式' }
     const hash = await hashPassword(password)
     const newAcc: StoredAccount = {
       id: 'u-custom-' + Date.now(),
@@ -383,7 +384,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!id) return { ok: false, msg: '请输入注册手机号或邮箱' }
 
     if (supabase && isSupabaseConfigured) {
-      const email = isValidAccount(id) ? phoneToAuthEmail(id) : id
+      const email = id
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo: `${REDIRECT_URL}/reset-password`,
       })
@@ -432,10 +433,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       supabase.auth.signOut()
     }
     setSession(null)
-  }
-
-  function phoneToAuthEmail(phone: string): string {
-    return `${phone}@thesis.local`
   }
 
   function authErrorMsg(msg: string): string {
