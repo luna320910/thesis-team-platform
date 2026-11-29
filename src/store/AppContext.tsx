@@ -246,6 +246,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!username) return { ok: false, msg: '请输入手机号' }
     if (!password) return { ok: false, msg: '请输入密码' }
 
+    // 内置演示账号（如高老师 12345678912）无论在云端还是本地模式，都走本地账号校验，
+    // 这样公网部署后也能用演示账号登录，并看到内置的 6 名成员数据。
+    const builtinAcc = BUILTIN_ACCOUNTS.find((a) => a.username === username)
+    if (builtinAcc) {
+      const hash = await hashPassword(password)
+      if (builtinAcc.password !== hash) return { ok: false, msg: '账号或密码错误' }
+      setSession({ userId: builtinAcc.id, role: builtinAcc.role })
+      return { ok: true, role: builtinAcc.role }
+    }
+
     // 云端模式：手机号映射为 Auth 邮箱做密码登录
     if (supabase && isSupabaseConfigured) {
       const email = phoneToAuthEmail(username)
