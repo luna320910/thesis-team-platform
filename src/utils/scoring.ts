@@ -6,7 +6,8 @@ import type {
   MemberReport,
   MatchResult,
 } from '../types'
-import { ABILITY_QUESTIONS } from '../data/questions'
+import { ABILITY_QUESTIONS, HOLLAND_QUESTIONS, MBTI_QUESTIONS } from '../data/questions'
+import type { HollandQuestion, MbtiQuestion } from '../data/questions'
 import { ROLES } from '../data/roles'
 
 // ============ 能力层：将作答记录转为 AbilityItem[] ============
@@ -20,91 +21,94 @@ export function buildAbility(ability: AnswerRecord, proofs: Record<string, strin
 }
 
 // ============ 兴趣层：霍兰德计分 ============
-export function calcHolland(answers: AnswerRecord): HollandResult {
+// 按实际抽到的题目列表（questions）与作答记录计分，不再依赖固定题号推算类型。
+export function calcHolland(
+  answers: AnswerRecord,
+  questions: HollandQuestion[] = HOLLAND_QUESTIONS,
+): HollandResult {
   const res: Record<string, number> = { R: 0, I: 0, A: 0, S: 0, E: 0, C: 0 }
   const keys = ['R', 'I', 'A', 'S', 'E', 'C'] as const
-  // 每类 4 题：H1-H4=R, H5-H8=I, ...
-  const typeOf: Record<string, string> = {}
-  for (let i = 1; i <= 24; i++) {
-    const typeIdx = Math.floor((i - 1) / 4)
-    typeOf[`H${i}`] = keys[typeIdx]
+
+  for (const q of questions) {
+    const v = answers[q.id]
+    if (typeof v === 'number') res[q.type] += v
   }
-  for (let i = 1; i <= 24; i++) {
-    const id = `H${i}`
-    const v = answers[id]
-    if (typeof v === 'number') res[typeOf[id]] += v
-  }
+
   const sorted = [...keys].sort((a, b) => res[b] - res[a])
   const code = sorted.slice(0, 3).join('-')
 
-  // 一致性校验：H3 与 H4 若一端 4-5、另一端 1-2
-  const h3 = answers['H3'] as number | undefined
-  const h4 = answers['H4'] as number | undefined
+  // 一致性校验：同类型内语义相近的两题，一端 4-5、另一端 1-2 视为不稳定
   let unstable = false
-  if (typeof h3 === 'number' && typeof h4 === 'number') {
-    const a = h3
-    const b = h4
-    if ((a >= 4 && b <= 2) || (b >= 4 && a <= 2)) unstable = true
+  const R_HI = questions.find((q) => q.id === 'R3')
+  const R_LO = questions.find((q) => q.id === 'R7')
+  if (R_HI && R_LO) {
+    const a = answers['R3'] as number | undefined
+    const b = answers['R7'] as number | undefined
+    if (typeof a === 'number' && typeof b === 'number' && ((a >= 4 && b <= 2) || (b >= 4 && a <= 2))) unstable = true
   }
 
   return { R: res.R, I: res.I, A: res.A, S: res.S, E: res.E, C: res.C, code, unstable }
 }
 
 // ============ 协作层：MBTI 计分 ============
-export function calcMbti(answers: AnswerRecord): MbtiResult {
+// 按实际抽到的题目列表（questions）与作答记录计分；每维两端累加，差值≤3 标"中间型"。
+export function calcMbti(
+  answers: AnswerRecord,
+  questions: MbtiQuestion[] = MBTI_QUESTIONS,
+): MbtiResult {
   const dims = { EI: { e: 0, i: 0 }, SN: { s: 0, n: 0 }, TF: { t: 0, f: 0 }, JP: { j: 0, p: 0 } }
-  // 每题高分偏向端（见题库），低分归对端
-  const questionPoles: Record<string, { dim: 'EI' | 'SN' | 'TF' | 'JP'; pole: string }> = {
-    M1: { dim: 'EI', pole: 'E' }, M2: { dim: 'EI', pole: 'E' }, M3: { dim: 'EI', pole: 'E' },
-    M4: { dim: 'EI', pole: 'E' }, M5: { dim: 'EI', pole: 'E' },
-    M6: { dim: 'SN', pole: 'S' }, M7: { dim: 'SN', pole: 'S' }, M8: { dim: 'SN', pole: 'S' },
-    M9: { dim: 'SN', pole: 'S' }, M10: { dim: 'SN', pole: 'S' },
-    M11: { dim: 'TF', pole: 'T' }, M12: { dim: 'TF', pole: 'T' }, M13: { dim: 'TF', pole: 'T' },
-    M14: { dim: 'TF', pole: 'T' }, M15: { dim: 'TF', pole: 'T' },
-    M16: { dim: 'JP', pole: 'J' }, M17: { dim: 'JP', pole: 'J' }, M18: { dim: 'JP', pole: 'J' },
-    M19: { dim: 'JP', pole: 'J' }, M20: { dim: 'JP', pole: 'J' },
-  }
   const opposite: Record<string, string> = { E: 'I', I: 'E', S: 'N', N: 'S', T: 'F', F: 'T', J: 'P', P: 'J' }
 
-  for (let i = 1; i <= 20; i++) {
-    const id = `M${i}`
-    const v = answers[id]
+  for (const q of questions) {
+    const v = answers[q.id]
     if (typeof v !== 'number') continue
-    const { dim, pole } = questionPoles[id]
-    const key = pole.toLowerCase()
-    // 高分偏向端得分 = v，对端得分 = 6 - v（5点量表对称）
-    const oppKey = opposite[pole].toLowerCase()
-    ;(dims[dim] as Record<string, number>)[key] += v
-    ;(dims[dim] as Record<string, number>)[oppKey] += 6 - v
+    const key = q.pole.toLowerCase()
+    const oppKey = opposite[q.pole].toLowerCase()
+    ;(dims[q.dim] as Record<string, number>)[key] += v
+    ;(dims[q.dim] as Record<string, number>)[oppKey] += 6 - v // 5点量表对称，对端得分 = 6 - v
   }
 
-  const build = (toward: string, a: number, b: number) => {
+  // 构建单维结果：两端得分接近（差距≤3）标"中间型"
+  const build = (dim: 'EI' | 'SN' | 'TF' | 'JP', poleA: string, poleB: string, keyA: string, keyB: string) => {
+    const a = (dims[dim] as Record<string, number>)[keyA]
+    const b = (dims[dim] as Record<string, number>)[keyB]
+    const diff = Math.abs(a - b)
+    const toward = diff <= 3 ? '中间型' : a >= b ? poleA : poleB
     const total = a + b
-    const pctA = Math.round((a / total) * 100)
-    return { toward, pct: `${pctA}%` }
+    const pct = total > 0 ? `${Math.round(((diff <= 3 ? (a >= b ? a : b) : Math.max(a, b)) / total) * 100)}%` : '50%'
+    return { toward, a, b, diff, pct }
   }
 
-  const EI = dims.EI.e >= dims.EI.i
-    ? { toward: 'E' as const, e: dims.EI.e, i: dims.EI.i, pct: build('E', dims.EI.e, dims.EI.i).pct }
-    : { toward: 'I' as const, e: dims.EI.e, i: dims.EI.i, pct: build('I', dims.EI.i, dims.EI.e).pct }
-  const SN = dims.SN.s >= dims.SN.n
-    ? { toward: 'S' as const, s: dims.SN.s, n: dims.SN.n, pct: build('S', dims.SN.s, dims.SN.n).pct }
-    : { toward: 'N' as const, s: dims.SN.s, n: dims.SN.n, pct: build('N', dims.SN.n, dims.SN.s).pct }
-  const TF = dims.TF.t >= dims.TF.f
-    ? { toward: 'T' as const, t: dims.TF.t, f: dims.TF.f, pct: build('T', dims.TF.t, dims.TF.f).pct }
-    : { toward: 'F' as const, t: dims.TF.t, f: dims.TF.f, pct: build('F', dims.TF.f, dims.TF.t).pct }
-  const JP = dims.JP.j >= dims.JP.p
-    ? { toward: 'J' as const, j: dims.JP.j, p: dims.JP.p, pct: build('J', dims.JP.j, dims.JP.p).pct }
-    : { toward: 'P' as const, j: dims.JP.j, p: dims.JP.p, pct: build('P', dims.JP.p, dims.JP.j).pct }
+  const EI_ = build('EI', 'E', 'I', 'e', 'i')
+  const SN_ = build('SN', 'S', 'N', 's', 'n')
+  const TF_ = build('TF', 'T', 'F', 't', 'f')
+  const JP_ = build('JP', 'J', 'P', 'j', 'p')
 
-  // 一致性校验：M1 与 M3
-  const m1 = answers['M1'] as number | undefined
-  const m3 = answers['M3'] as number | undefined
+  const EI = {
+    toward: (EI_.toward === '中间型' ? (EI_.a >= EI_.b ? 'E' : 'I') : EI_.toward) as 'E' | 'I',
+    e: dims.EI.e, i: dims.EI.i, pct: EI_.pct, mid: EI_.toward === '中间型',
+  }
+  const SN = {
+    toward: (SN_.toward === '中间型' ? (SN_.a >= SN_.b ? 'S' : 'N') : SN_.toward) as 'S' | 'N',
+    s: dims.SN.s, n: dims.SN.n, pct: SN_.pct, mid: SN_.toward === '中间型',
+  }
+  const TF = {
+    toward: (TF_.toward === '中间型' ? (TF_.a >= TF_.b ? 'T' : 'F') : TF_.toward) as 'T' | 'F',
+    t: dims.TF.t, f: dims.TF.f, pct: TF_.pct, mid: TF_.toward === '中间型',
+  }
+  const JP = {
+    toward: (JP_.toward === '中间型' ? (JP_.a >= JP_.b ? 'J' : 'P') : JP_.toward) as 'J' | 'P',
+    j: dims.JP.j, p: dims.JP.p, pct: JP_.pct, mid: JP_.toward === '中间型',
+  }
+
+  // 一致性校验：同维内语义相近的两题
   let unstable = false
-  if (typeof m1 === 'number' && typeof m3 === 'number') {
-    const a = m1
-    const b = m3
-    if ((a >= 4 && b <= 2) || (b >= 4 && a <= 2)) unstable = true
+  const ME1 = questions.find((q) => q.id === 'M-E1')
+  const ME3 = questions.find((q) => q.id === 'M-E3')
+  if (ME1 && ME3) {
+    const a = answers['M-E1'] as number | undefined
+    const b = answers['M-E3'] as number | undefined
+    if (typeof a === 'number' && typeof b === 'number' && ((a >= 4 && b <= 2) || (b >= 4 && a <= 2))) unstable = true
   }
 
   return { EI, SN, TF, JP, unstable }

@@ -72,10 +72,10 @@ export interface HollandResult {
 }
 
 export interface MbtiResult {
-  EI: { toward: 'E' | 'I'; e: number; i: number; pct: string }
-  SN: { toward: 'S' | 'N'; s: number; n: number; pct: string }
-  TF: { toward: 'T' | 'F'; t: number; f: number; pct: string }
-  JP: { toward: 'J' | 'P'; j: number; p: number; pct: string }
+  EI: { toward: 'E' | 'I'; e: number; i: number; pct: string; mid?: boolean }
+  SN: { toward: 'S' | 'N'; s: number; n: number; pct: string; mid?: boolean }
+  TF: { toward: 'T' | 'F'; t: number; f: number; pct: string; mid?: boolean }
+  JP: { toward: 'J' | 'P'; j: number; p: number; pct: string; mid?: boolean }
   unstable: boolean
 }
 

@@ -10,7 +10,7 @@ import {
 } from '../../data/questions'
 import { buildAbility, calcHolland, calcMbti, generateSummary, calcMatch } from '../../utils/scoring'
 import { ProgressBar } from '../../components/ui'
-import type { HollandQuestion, MbtiQuestion, AbilityQuestion } from '../../data/questions'
+import type { HollandQuestion, MbtiQuestion, AbilityQuestion, HollandKey, MbtiDim } from '../../data/questions'
 
 type Layer = 'ability' | 'interest' | 'collab'
 
@@ -20,27 +20,36 @@ const LAYER_META: Record<Layer, { title: string; color: string; icon: string }> 
   collab: { title: '协作层', color: '#7C5CFC', icon: '🤝' },
 }
 
-// 同类型内随机打乱（保留顺序引用，计分映射不受影响）
-function shuffleHolland(arr: HollandQuestion[]): HollandQuestion[] {
-  const groups = new Map<string, HollandQuestion[]>()
-  arr.forEach((q) => {
-    if (!groups.has(q.type)) groups.set(q.type, [])
-    groups.get(q.type)!.push(q)
-  })
-  const result: HollandQuestion[] = []
-  groups.forEach((items) => result.push(...[...items].sort(() => Math.random() - 0.5)))
-  return result
+// 通用 Fisher-Yates 洗牌（返回新数组）
+function shuffle<T>(arr: T[]): T[] {
+  const a = [...arr]
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[a[i], a[j]] = [a[j], a[i]]
+  }
+  return a
 }
 
-function shuffleMbti(arr: MbtiQuestion[]): MbtiQuestion[] {
-  const groups = new Map<string, MbtiQuestion[]>()
-  arr.forEach((q) => {
-    if (!groups.has(q.dim)) groups.set(q.dim, [])
-    groups.get(q.dim)!.push(q)
+// 霍兰德抽题：每类随机抽 4 题（共 24 题），并整体打乱顺序
+function pickHolland(): HollandQuestion[] {
+  const keys: HollandKey[] = ['R', 'I', 'A', 'S', 'E', 'C']
+  const picked: HollandQuestion[] = []
+  keys.forEach((k) => {
+    const pool = HOLLAND_QUESTIONS.filter((q) => q.type === k)
+    picked.push(...shuffle(pool).slice(0, 4))
   })
-  const result: MbtiQuestion[] = []
-  groups.forEach((items) => result.push(...[...items].sort(() => Math.random() - 0.5)))
-  return result
+  return shuffle(picked)
+}
+
+// MBTI 抽题：每维随机抽 5 题（共 20 题），并整体打乱顺序
+function pickMbti(): MbtiQuestion[] {
+  const dims: MbtiDim[] = ['EI', 'SN', 'TF', 'JP']
+  const picked: MbtiQuestion[] = []
+  dims.forEach((d) => {
+    const pool = MBTI_QUESTIONS.filter((q) => q.dim === d)
+    picked.push(...shuffle(pool).slice(0, 5))
+  })
+  return shuffle(picked)
 }
 
 export default function AssessmentPage() {
@@ -58,6 +67,10 @@ export default function AssessmentPage() {
   const [hollandAns, setHollandAns] = useState<Record<string, number>>({})
   const [mbtiAns, setMbtiAns] = useState<Record<string, number>>({})
 
+  // 每次进入页面重新随机抽题（不缓存，同一人多次测题目不同）
+  const [hollandQuestions, setHollandQuestions] = useState<HollandQuestion[]>(() => pickHolland())
+  const [mbtiQuestions, setMbtiQuestions] = useState<MbtiQuestion[]>(() => pickMbti())
+
   // 初始化
   useEffect(() => {
     setAbilityAns(assessment.ability as Record<string, number>)
@@ -72,10 +85,7 @@ export default function AssessmentPage() {
     setCurrent(0)
   }, [layerParam])
 
-  // 题目列表（兴趣/协作层在同类型内随机打乱）
   const abilityQuestions = ABILITY_QUESTIONS
-  const hollandQuestions = useMemo(() => shuffleHolland([...HOLLAND_QUESTIONS]), [])
-  const mbtiQuestions = useMemo(() => shuffleMbti([...MBTI_QUESTIONS]), [])
 
   const meta = LAYER_META[layer]
   const questions: AbilityQuestion[] | HollandQuestion[] | MbtiQuestion[] =
@@ -123,7 +133,7 @@ export default function AssessmentPage() {
       updateAssessment({ interest: hollandAns })
       if (andFinish) {
         updateAssessment({ interestDone: true })
-        const h = calcHolland(hollandAns)
+        const h = calcHolland(hollandAns, hollandQuestions)
         const map: Record<string, string> = { R: '实地动手', I: '研究分析', A: '创意表达', S: '沟通关怀', E: '统筹推动', C: '细致规范' }
         const top = h.code.split('-')[0]
         alert(`兴趣层完成！你的兴趣偏向「${map[top] ?? top}」（${h.code}）。`)
@@ -132,7 +142,7 @@ export default function AssessmentPage() {
       updateAssessment({ collab: mbtiAns })
       if (andFinish) {
         updateAssessment({ collabDone: true })
-        const m = calcMbti(mbtiAns)
+        const m = calcMbti(mbtiAns, mbtiQuestions)
         alert(`协作层完成！协作上你偏${m.EI.toward === 'E' ? '外向讨论' : '独立思考'}。`)
       }
     }
@@ -151,8 +161,8 @@ export default function AssessmentPage() {
     const collabDone = layer === 'collab' ? true : assessment.collabDone
     if (abilityDone && interestDone && collabDone) {
       const ability = buildAbility(abilityAns, abilityProof)
-      const holland = calcHolland(hollandAns)
-      const mbti = calcMbti(mbtiAns)
+      const holland = calcHolland(hollandAns, hollandQuestions)
+      const mbti = calcMbti(mbtiAns, mbtiQuestions)
       const summary = generateSummary({ ability, holland, mbti, recommendedRoles: [] })
       // 计算推荐角色（匹配度前3名）
       const matches = calcMatch({ ability, holland, mbti, summary, recommendedRoles: [] })
