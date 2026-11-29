@@ -1,0 +1,59 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: #f5f6fa;
+  color: #1f2430;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei',
+    'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 通用卡片 */
+.card {
+  @apply bg-white rounded-card shadow-card border border-line;
+}
+
+/* 按钮基础 */
+.btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors cursor-pointer select-none;
+}
+.btn-primary {
+  @apply btn bg-brand text-white hover:bg-brand-dark disabled:opacity-50 disabled:cursor-not-allowed;
+}
+.btn-ghost {
+  @apply btn bg-transparent text-sub border border-line hover:border-brand hover:text-brand;
+}
+
+/* 表单控件 */
+.input {
+  @apply w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/20 placeholder:text-sub/60 transition;
+}
+.input-error {
+  @apply border-warn focus:border-warn focus:ring-warn/20;
+}
+
+/* 滚动条美化 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: #d8dbe4;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #c3c7d4;
+}
