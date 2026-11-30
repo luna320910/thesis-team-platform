@@ -115,7 +115,13 @@ export default function MatchBoard() {
       series: [
         {
           type: 'sankey',
-          layout: 'none',
+          layout: 'force',
+          left: 60,
+          right: 140,
+          top: 10,
+          bottom: 10,
+          nodeWidth: 16,
+          nodeGap: 16,
           data: nodes,
           links,
           lineStyle: { color: 'gradient', curveness: 0.5, opacity: 0.35 },
