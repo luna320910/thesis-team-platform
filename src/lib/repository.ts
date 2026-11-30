@@ -149,6 +149,23 @@ export async function listAssessmentsByUser(userId: string) {
   return data as DbAssessment[]
 }
 
+/** 读取用户某一层的测评记录（含草稿与已归档结果） */
+export async function getAssessment(userId: string, layer: DbAssessment['layer']) {
+  if (!supabase) throw new Error('Supabase 未配置')
+  const { data, error } = await supabase
+    .from('assessments').select('*').eq('user_id', userId).eq('layer', layer).maybeSingle()
+  if (error) throw error
+  return data as DbAssessment | null
+}
+
+/** 删除用户某一层的草稿（重新开始时清空旧草稿） */
+export async function deleteAssessment(userId: string, layer: DbAssessment['layer']) {
+  if (!supabase) throw new Error('Supabase 未配置')
+  const { error } = await supabase
+    .from('assessments').delete().eq('user_id', userId).eq('layer', layer)
+  if (error) throw error
+}
+
 // ---------------------------------------------------------------------------
 // imports
 // ---------------------------------------------------------------------------

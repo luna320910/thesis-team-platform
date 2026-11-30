@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
-import type { Session, User, Member, AssessmentState, MemberReport, Team, Role } from '../types'
+import type { Session, User, Member, AssessmentState, MemberReport, Team, Role, AssessmentDraft, AnswerRecord, AbilityProofRecord } from '../types'
 import { db } from './db'
 import { MOCK_MEMBERS, TEAM_ID } from '../data/mock'
 import { hashPassword, isValidPassword, isValidName, isValidEmail } from '../utils/auth'
@@ -7,6 +7,9 @@ import { generateTeamCode, normalizeJoinCode } from '../utils/teamCode'
 import { parseMemberExcel, toMemberReport, toMemberProfile } from '../utils/excelImport'
 import { supabase, isSupabaseConfigured, REDIRECT_URL } from '../lib/supabase'
 import * as repo from '../lib/repository'
+
+// 测评层类型（与 assessments.layer 对应）
+export type AssessmentLayer = 'ability' | 'interest' | 'collab'
 
 // 预计算 '123456' 的 SHA-256（演示账号密码）
 const DEMO_PASSWORD_HASH = '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92'
@@ -62,6 +65,11 @@ interface AppState {
   saveMemberReport: (report: MemberReport) => void
   members: Member[]
   updateMember: (id: string, patch: Partial<Member>) => void
+  // 测评草稿（自动保存/恢复，云端 Supabase + 本地降级）
+  loadAssessmentDraft: (layer: AssessmentLayer) => Promise<AssessmentDraft | null>
+  saveAssessmentDraft: (layer: AssessmentLayer, draft: AssessmentDraft) => Promise<boolean>
+  submitAssessmentDraft: (layer: AssessmentLayer, draft: AssessmentDraft) => Promise<void>
+  clearAssessmentDraft: (layer: AssessmentLayer) => Promise<void>
 }
 
 const emptyAssessment: AssessmentState = {
@@ -143,16 +151,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     let cancelled = false
 
+    // 把云端用户注册进本地 accounts（使 user 派生可用），幂等
+    function registerCloudUser(uid: string, name: string, role: Role) {
+      setAccounts((prev) => {
+        if (prev.some((a) => a.id === uid)) return prev
+        return [...prev, { id: uid, username: '', password: '', name, role, teamId: '', joined: false }]
+      })
+    }
+
     async function restore() {
       const { data } = await supabase!.auth.getSession()
       if (cancelled) return
       if (data.session?.user) {
         const uid = data.session.user.id
+        const meta = data.session.user.user_metadata ?? {}
         try {
           const dbUser = await repo.getUserById(uid)
-          if (dbUser) setSession({ userId: uid, role: dbUser.role })
-          else setSession({ userId: uid, role: 'member' })
+          if (dbUser) {
+            registerCloudUser(uid, dbUser.name, dbUser.role)
+            setSession({ userId: uid, role: dbUser.role })
+          } else {
+            registerCloudUser(uid, (meta.name as string) || '', 'member')
+            setSession({ userId: uid, role: 'member' })
+          }
         } catch {
+          registerCloudUser(uid, (meta.name as string) || '', 'member')
           setSession({ userId: uid, role: 'member' })
         }
       }
@@ -167,6 +190,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
         const uid = supabaseSession?.user?.id
         if (uid) {
+          const meta = supabaseSession?.user?.user_metadata ?? {}
+          registerCloudUser(uid, (meta.name as string) || '', 'member')
           setSession((prev) => (prev ? { ...prev, userId: uid } : { userId: uid, role: 'member' }))
         }
       }
@@ -204,6 +229,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
     : null
 
   const assessment: AssessmentState = user ? assessmentMap[user.id] ?? emptyAssessment : emptyAssessment
+
+  // 云端模式：登录后从 assessments 表加载三层 done 状态，刷新后仍能正确显示「已完成」
+  // （内置演示账号 username 非空，走本地，不查云端）
+  useEffect(() => {
+    if (!supabase || !isSupabaseConfigured || !user || user.username !== '') return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const rows = await repo.listAssessmentsByUser(user.id)
+        if (cancelled) return
+        const done: Partial<AssessmentState> = {}
+        rows.forEach((r) => {
+          if (r.layer === 'ability') done.abilityDone = r.done
+          else if (r.layer === 'interest') done.interestDone = r.done
+          else if (r.layer === 'collab') done.collabDone = r.done
+        })
+        setAssessmentMap((prev) => ({ ...prev, [user.id]: { ...(prev[user.id] ?? emptyAssessment), ...done } }))
+      } catch {
+        // 忽略
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [user?.id])
 
   const myTeams: Team[] = user?.role === 'teacher'
     ? teams.filter((t) => t.mentorId === user.id)
@@ -252,7 +302,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (builtinAcc) {
       const hash = await hashPassword(password)
       if (builtinAcc.password !== hash) return { ok: false, msg: '账号或密码错误' }
-      setSession({ userId: builtinAcc.id, role: builtinAcc.role })
+      const sess = { userId: builtinAcc.id, role: builtinAcc.role }
+      setSession(sess)
+      // 内置演示账号无 Supabase 登录态，手动持久化 session 到 localStorage，
+      // 保证云端部署下刷新/关闭浏览器后仍不掉线（session 初始化时会读回）。
+      db.write('session', sess)
       return { ok: true, role: builtinAcc.role }
     }
 
@@ -413,13 +467,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const uid = data.session?.user?.id
     if (!uid) return { ok: false, msg: '登录失败' }
 
+    const meta = data.session?.user?.user_metadata ?? {}
     let role: Role = 'member'
+    let name = (meta.name as string) || ''
     try {
       const dbUser = await repo.getUserById(uid)
-      if (dbUser) role = dbUser.role
+      if (dbUser) {
+        role = dbUser.role
+        name = dbUser.name
+      }
     } catch {
       // users 表无记录时默认为 member
     }
+    // 把云端用户注册进本地 accounts，使 user 派生可用
+    setAccounts((prev) => {
+      if (prev.some((a) => a.id === uid)) return prev
+      return [...prev, { id: uid, username: '', password: '', name, role, teamId: '', joined: false }]
+    })
     setSession({ userId: uid, role })
     return { ok: true, role }
   }
@@ -667,20 +731,114 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setAssessmentMap((prev) => {
       const cur = prev[user.id] ?? emptyAssessment
       const next = { ...cur, ...patch }
-      if (supabase && isSupabaseConfigured) {
-        void persistAssessment(user.id, next)
-      }
       return { ...prev, [user.id]: next }
     })
   }
 
-  async function persistAssessment(userId: string, state: AssessmentState) {
+  // ------------------------------------------------------------------
+  // 测评草稿：按「用户 + 测试类型(layer)」存储在 assessments 表
+  // data 字段承载 questionIds/answers/proofs/currentIndex/result
+  // 说明：内置演示账号（username 非空，id 非 Supabase uuid）在云端模式下
+  //       无法写入 assessments（外键约束），自动降级到本地 localStorage。
+  // ------------------------------------------------------------------
+
+  // 判断是否走云端：配置了 Supabase 且当前是真实云端用户（非内置演示账号）
+  function useCloudStorage(): boolean {
+    return Boolean(supabase && isSupabaseConfigured && user && user.username === '')
+  }
+
+  /** 读取某层草稿（云端优先，本地降级）；仅返回未提交（done=false）的草稿 */
+  async function loadAssessmentDraft(layer: AssessmentLayer): Promise<AssessmentDraft | null> {
+    if (!user) return null
+    if (useCloudStorage()) {
+      try {
+        const row = await repo.getAssessment(user.id, layer)
+        if (!row) return null
+        if (row.done) return null // 已归档为正式结果，不再作为草稿恢复
+        const draft = row.data as unknown as AssessmentDraft
+        // 只有存在有效题目列表才算有效草稿
+        if (!draft?.questionIds || draft.questionIds.length === 0) return null
+        return draft
+      } catch {
+        return null
+      }
+    }
+    // 本地降级：从独立的 assessmentDraft localStorage 读取（key = userId:layer）
+    const all = db.read<Record<string, AssessmentDraft>>('assessmentDraft', {})
+    const draft = all[`${user.id}:${layer}`]
+    if (!draft || !draft.questionIds || draft.questionIds.length === 0) return null
+    return draft
+  }
+
+  /** 保存某层草稿（自动保存用）；返回是否成功，失败静默不抛错 */
+  async function saveAssessmentDraft(layer: AssessmentLayer, draft: AssessmentDraft): Promise<boolean> {
+    if (!user) return false
+    if (useCloudStorage()) {
+      try {
+        await repo.upsertAssessment(user.id, layer, draft as unknown as Record<string, unknown>, false)
+        return true
+      } catch {
+        return false
+      }
+    }
+    // 本地降级：写入独立 localStorage（不受 isSupabaseConfigured 影响）
     try {
-      await repo.upsertAssessment(userId, 'ability', state.ability, state.abilityDone)
-      await repo.upsertAssessment(userId, 'interest', state.interest, state.interestDone)
-      await repo.upsertAssessment(userId, 'collab', state.collab, state.collabDone)
+      const all = db.read<Record<string, AssessmentDraft>>('assessmentDraft', {})
+      db.write('assessmentDraft', { ...all, [`${user.id}:${layer}`]: draft })
+      return true
     } catch {
-      // 落库失败不影响本地状态
+      return false
+    }
+  }
+
+  /** 提交并归档：写 done=true（正式结果），草稿不再改动 */
+  async function submitAssessmentDraft(layer: AssessmentLayer, draft: AssessmentDraft): Promise<void> {
+    if (!user) return
+    if (useCloudStorage()) {
+      try {
+        await repo.upsertAssessment(user.id, layer, draft as unknown as Record<string, unknown>, true)
+      } catch {
+        // 归档失败静默
+      }
+      return
+    }
+    // 本地降级：删除草稿 key，并标记 done（写入 assessmentMap 供进度展示）
+    try {
+      const all = db.read<Record<string, AssessmentDraft>>('assessmentDraft', {})
+      const next = { ...all }
+      delete next[`${user.id}:${layer}`]
+      db.write('assessmentDraft', next)
+    } catch {
+      // 忽略
+    }
+    setAssessmentMap((prev) => {
+      const cur = prev[user.id] ?? emptyAssessment
+      const next = { ...cur }
+      if (layer === 'ability') next.abilityDone = true
+      else if (layer === 'interest') next.interestDone = true
+      else next.collabDone = true
+      return { ...prev, [user.id]: next }
+    })
+  }
+
+  /** 清空某层草稿（重新开始时用） */
+  async function clearAssessmentDraft(layer: AssessmentLayer): Promise<void> {
+    if (!user) return
+    if (useCloudStorage()) {
+      try {
+        await repo.deleteAssessment(user.id, layer)
+      } catch {
+        // 忽略
+      }
+      return
+    }
+    try {
+      const all = db.read<Record<string, AssessmentDraft>>('assessmentDraft', {})
+      const next = { ...all }
+      delete next[`${user.id}:${layer}`]
+      db.write('assessmentDraft', next)
+    } catch {
+      // 忽略
     }
   }
 
@@ -725,6 +883,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         saveMemberReport,
         members,
         updateMember,
+        loadAssessmentDraft,
+        saveAssessmentDraft,
+        submitAssessmentDraft,
+        clearAssessmentDraft,
       }}
     >
       {children}

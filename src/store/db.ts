@@ -9,6 +9,8 @@ export interface DbSchema {
   members: Record<string, unknown>[]
   assessment: Record<string, unknown>
   session: Record<string, unknown> | null
+  // 测评草稿：按 `${userId}:${layer}` 索引（内置演示账号/本地模式降级用）
+  assessmentDraft: Record<string, unknown>
 }
 
 // 预留：后续接云端时，替换为网络请求实现同样的 read/write 接口即可

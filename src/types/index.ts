@@ -58,6 +58,24 @@ export interface AssessmentState {
   abilityProof: AbilityProofRecord
   interest: AnswerRecord
   collab: AnswerRecord
+  // 各层草稿元数据（自动保存/恢复用）
+  // 抽到的题目 id 列表（含顺序），恢复时据此重建同一套题
+  abilityQuestionIds?: string[]
+  interestQuestionIds?: string[]
+  collabQuestionIds?: string[]
+  // 当前进行到第几题（0-based）
+  abilityCurrent?: number
+  interestCurrent?: number
+  collabCurrent?: number
+}
+
+// 单层草稿的云端存储结构（写入 assessments.data jsonb）
+export interface AssessmentDraft {
+  questionIds: string[] // 抽到的题目 id（含顺序）
+  answers: AnswerRecord // 已答题目 { 题id: 分值 }（能力层 key 带 ability_ 前缀）
+  proofs?: AbilityProofRecord // 能力层专属：真实经历证明
+  currentIndex: number // 当前进行到第几题（0-based）
+  result?: Record<string, unknown> | null // 提交后的结果快照（归档用）
 }
 
 export interface HollandResult {
